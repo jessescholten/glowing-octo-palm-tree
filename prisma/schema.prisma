@@ -1,0 +1,263 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// AUTH
+// ============================================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  password      String
+  name          String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Athlete profile
+  weightKg      Float?
+  heightCm      Float?
+  goalWeightKg  Float?
+  marathonPrSecs Int?     // stored in seconds for math
+
+  trainingWeeks  TrainingWeek[]
+  runLogs        RunLog[]
+  strengthLogs   StrengthLog[]
+  recoveryLogs   RecoveryLog[]
+  bodyweightLogs BodyweightLog[]
+  integrations   IntegrationAccount[]
+  painFlags      PainFlag[]
+}
+
+// ============================================================
+// WORKOUT TEMPLATES (reusable weekly blueprint)
+// ============================================================
+
+model WorkoutTemplate {
+  id          String   @id @default(cuid())
+  dayOfWeek   Int      // 0=Mon 1=Tue 2=Wed 3=Thu 4=Fri 5=Sat 6=Sun
+  slot        String   // "morning" | "evening"
+  title       String
+  type        String   // "run_intervals" | "run_zone2" | "run_tempo" | "run_long" | "run_easy" | "run_incline" | "bike_row" | "strength_upper_heavy" | "strength_upper_hypertrophy" | "strength_lower" | "strength_posterior" | "murph_circuit" | "murph_prep" | "mobility" | "rest"
+  goal        String
+  description String?
+  isAnchor    Boolean  @default(false)
+  warningTags String?  // JSON array of strings: ["elbow_risk", "shoulder_risk", "high_cns"]
+  targetDistanceMinKm Float?
+  targetDistanceMaxKm Float?
+  targetDurationMins  Int?
+
+  exercises   ExerciseTemplate[]
+  sessions    WorkoutSession[]
+}
+
+model ExerciseTemplate {
+  id                String          @id @default(cuid())
+  workoutTemplateId String
+  workoutTemplate   WorkoutTemplate @relation(fields: [workoutTemplateId], references: [id], onDelete: Cascade)
+  name              String
+  sets              Int?
+  reps              String?         // "5", "6-8", "max", "12-15"
+  notes             String?
+  order             Int             @default(0)
+}
+
+// ============================================================
+// TRAINING WEEKS (generated instances)
+// ============================================================
+
+model TrainingWeek {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  weekStart DateTime // Monday 00:00:00
+  weekEnd   DateTime // Sunday 23:59:59
+  notes     String?
+  createdAt DateTime @default(now())
+
+  sessions  WorkoutSession[]
+
+  @@unique([userId, weekStart])
+}
+
+model WorkoutSession {
+  id               String           @id @default(cuid())
+  trainingWeekId   String
+  trainingWeek     TrainingWeek     @relation(fields: [trainingWeekId], references: [id], onDelete: Cascade)
+  templateId       String?
+  template         WorkoutTemplate? @relation(fields: [templateId], references: [id])
+
+  date             DateTime
+  slot             String           // "morning" | "evening"
+  title            String
+  type             String
+  status           String           @default("planned") // "planned" | "completed" | "skipped" | "rescheduled"
+  isAnchor         Boolean          @default(false)
+  completedAt      DateTime?
+  notes            String?
+
+  runLog           RunLog?
+  strengthLog      StrengthLog?
+}
+
+// ============================================================
+// LOGGING
+// ============================================================
+
+model RunLog {
+  id               String         @id @default(cuid())
+  sessionId        String         @unique
+  session          WorkoutSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  userId           String
+  user             User           @relation(fields: [userId], references: [id])
+
+  date             DateTime
+  distanceKm       Float
+  durationMins     Int
+  avgPaceSecPerKm  Int?
+  avgHrBpm         Int?
+  maxHrBpm         Int?
+  elevationM       Float?
+  rpe              Int?           // 1-10
+  notes            String?
+  stravaActivityId String?
+
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+}
+
+model StrengthLog {
+  id        String         @id @default(cuid())
+  sessionId String         @unique
+  session   WorkoutSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User           @relation(fields: [userId], references: [id])
+
+  date      DateTime
+  rpe       Int?
+  notes     String?
+
+  exercises ExerciseLog[]
+
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+}
+
+model ExerciseLog {
+  id            String      @id @default(cuid())
+  strengthLogId String
+  strengthLog   StrengthLog @relation(fields: [strengthLogId], references: [id], onDelete: Cascade)
+
+  name          String
+  order         Int         @default(0)
+  notes         String?
+
+  sets          SetLog[]
+}
+
+model SetLog {
+  id            String      @id @default(cuid())
+  exerciseLogId String
+  exerciseLog   ExerciseLog @relation(fields: [exerciseLogId], references: [id], onDelete: Cascade)
+
+  setNumber     Int
+  reps          Int
+  weightKg      Float?
+  isBodyweight  Boolean     @default(false)
+  rpe           Int?
+}
+
+model RecoveryLog {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date         DateTime
+
+  sleepHours   Float?
+  sleepQuality Int?     // 1-5
+  fatigue      Int?     // 1-10
+  soreness     Int?     // 1-10
+  motivation   Int?     // 1-10
+  elbowPain    Int?     // 0-10 (0=none)
+  shoulderPain Int?     // 0-10
+  kneePain     Int?     // 0-10
+  notes        String?
+
+  createdAt    DateTime @default(now())
+
+  @@unique([userId, date])
+}
+
+model BodyweightLog {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date      DateTime
+  weightKg  Float
+  notes     String?
+  createdAt DateTime @default(now())
+
+  @@unique([userId, date])
+}
+
+model PainFlag {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date      DateTime
+  area      String   // "elbow_left" | "elbow_right" | "shoulder_left" | "shoulder_right" | "knee_left" | "knee_right" | "hip" | "lower_back"
+  severity  Int      // 1-10
+  notes     String?
+  createdAt DateTime @default(now())
+}
+
+// ============================================================
+// INTEGRATIONS
+// ============================================================
+
+model IntegrationAccount {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider     String    // "strava" | "garmin"
+  accessToken  String?
+  refreshToken String?
+  expiresAt    DateTime?
+  externalId   String?
+  scope        String?
+  status       String    @default("inactive") // "active" | "inactive" | "error" | "pending_approval"
+  statusNote   String?   // human-readable note (e.g. "Garmin requires official developer access")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  activities   SyncActivity[]
+
+  @@unique([userId, provider])
+}
+
+model SyncActivity {
+  id                   String             @id @default(cuid())
+  integrationAccountId String
+  integrationAccount   IntegrationAccount @relation(fields: [integrationAccountId], references: [id], onDelete: Cascade)
+  externalId           String
+  provider             String
+  activityType         String
+  name                 String?
+  startTime            DateTime
+  durationSecs         Int?
+  distanceMeters       Float?
+  avgHeartRate         Int?
+  elevationM           Float?
+  rawData              String?            // JSON blob
+  matched              Boolean            @default(false)
+  matchedSessionId     String?
+
+  createdAt            DateTime           @default(now())
+
+  @@unique([provider, externalId])
+}
